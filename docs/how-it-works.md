@@ -5,7 +5,8 @@
   `managed-by=devbox` and this install's `devbox-controller` label.
 - `status` is scoped to this controller and says so (`no devbox servers for controller ID`). Other
   controllers' devbox servers in the same Hetzner project are listed separately, read-only
-  (`other_controllers` in `--json`); they are never adopted, cleaned up or changed.
+  (`other_controllers` in `--json`); they are never adopted or changed. What an
+  unused controller without servers left behind is only deleted with `cleanup --controller ID --yes`.
 - Every resource devbox creates (servers, SSH key, firewall) carries those labels. A resource with
   the expected name but without both labels is never modified; devbox stops with an error instead.
 - Hetzner often sells out of server types in some locations, so the server is chosen per `up` rather

@@ -93,6 +93,15 @@ class Provider(Protocol):
 
     def delete_resource(self, kind: str, resource_id) -> None: ...
 
+    def foreign_resources(self) -> list[dict]:
+        """Everything labeled as another devbox install's (read only): kind, id, name, controller, in_use,
+        and for snapshots project, created and size_gb."""
+        ...
+
+    def as_controller(self, controller_id: str) -> "Provider":
+        """This provider acting for another controller, so `cleanup --controller` can delete what that one owns."""
+        ...
+
 
 def require(provider_or_caps, capability: str, action: str) -> None:
     """Raise a DevboxError unless the provider has `capability`."""

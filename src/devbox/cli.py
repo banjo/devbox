@@ -1167,6 +1167,52 @@ def prune_snapshots(ctx: Context, project: str) -> list[int]:
     return deleted
 
 
+def snapshot_expiry(ctx: Context, snap) -> tuple[datetime | None, str | None]:
+    """When `snapshot_max_age` lets idle-check delete this snapshot, and why it is kept anyway (or None)."""
+    max_age = config.parse_duration(ctx.cfg.snapshot_max_age)
+    if max_age is None:
+        return None, None
+    expires = costs.parse_ts(snap["created_at"]) + max_age
+    server = db.active_server(ctx.conn, snap["project"])
+    if server is not None and server["provider"] == snap["provider"]:
+        return expires, "the project has a server"
+    if db.list_databases(ctx.conn, snap["project"]):
+        source = db.get_server(ctx.conn, snap["server_id"]) if snap["server_id"] else None
+        if source is None or undumped_databases(ctx, source):
+            return expires, "it holds database data that has no dump"
+    return expires, None
+
+
+def expiry_label(ctx: Context, snap) -> str | None:
+    expires, kept = snapshot_expiry(ctx, snap)
+    if expires is None:
+        return None
+    if kept:
+        return f"older than {ctx.cfg.snapshot_max_age}, but kept: {kept}" if expires <= datetime.now(timezone.utc) else None
+    return f"deleted automatically after {expires.date().isoformat()}"
+
+
+def expire_snapshots(ctx: Context, now: datetime) -> list[dict]:
+    """Delete snapshots older than `snapshot_max_age` (idle-check). Caller holds the lock."""
+    results = []
+    for snap in db.snapshots(ctx.conn):
+        expires, kept = snapshot_expiry(ctx, snap)
+        if expires is None or expires > now or kept:
+            continue
+        entry = {"project": snap["project"], "snapshot": snap["image_id"], "created_at": snap["created_at"],
+                 "action": "delete_snapshot"}
+        if ctx.args.dry_run:
+            entry["dry_run"] = True
+        else:
+            try:
+                ctx.provider_for(snap).delete_image(snap["image_id"])
+                db.mark_snapshot_deleted(ctx.conn, snap["id"])
+            except DevboxError as e:
+                entry["error"] = str(e)
+        results.append(entry)
+    return results
+
+
 def snapshot_server(ctx: Context, server):
     """Shut the server down and snapshot it. On failure, try to power it back on."""
     name = server["project"]
@@ -1333,8 +1379,11 @@ def dump_all_databases(ctx: Context, server, name: str) -> list[dict]:
 
 def unsaved_databases(ctx: Context, server) -> list[str]:
     """Registered databases of a running server or workspace with no dump since it was last used."""
-    if server["status"] != "running":
-        return []
+    return undumped_databases(ctx, server) if server["status"] == "running" else []
+
+
+def undumped_databases(ctx: Context, server) -> list[str]:
+    """Like `unsaved_databases`, also for a deleted server whose data lives on in a snapshot."""
     name = server["project"]
     used = db.last_use(ctx.conn, server).timestamp()
     return [d["name"] for d in db.list_databases(ctx.conn, name)
@@ -1557,6 +1606,7 @@ def idle_check(ctx: Context) -> list[dict]:
                 except DevboxError as e:
                     entry["error"] = str(e)
             results.append(entry)
+        results += expire_snapshots(ctx, now)
     return results
 
 
@@ -1577,6 +1627,11 @@ def unsupported_idle_action(ctx: Context, server, action: str) -> str | None:
 def print_idle_check(ctx: Context, results: list[dict]) -> None:
     lines = []
     for e in results:
+        if "snapshot" in e:
+            what = f"{e['project']}: snapshot {e['snapshot']} from {e['created_at'][:10]} is older than {ctx.cfg.snapshot_max_age}"
+            lines.append(f"{what}, delete FAILED: {e['error']}" if "error" in e
+                         else f"{what}, {'would delete it' if e.get('dry_run') else 'deleted'}")
+            continue
         idle = costs.duration(e["idle_seconds"])
         limit = idle_limit(e)
         hourly = e["policy"] in ("hour-end", "requested")
@@ -1838,6 +1893,9 @@ def cmd_status(ctx: Context) -> int:
                     f"{e['project']}: paused, snapshot {snap['image_id']} from "
                     f"{snap['created_at'][:16].replace('T', ' ')} ({size}, ~{costs.money(snap['monthly_cost'])}/month)"
                 )
+                expiry = expiry_label(ctx, db.get_snapshot(ctx.conn, snap["id"]))
+                if expiry:
+                    lines.append(f"  {expiry}")
             elif ctx.args.name:
                 lines.append(f"{e['project']}: no server")
             continue
@@ -2008,13 +2066,15 @@ def cmd_snapshot_list(ctx: Context) -> int:
     data = []
     for s in snaps:
         item = costs.snapshot_item(s)
-        data.append({**db.row_dict(s), "monthly_cost": item["price_monthly"], "cost_so_far": costs.server_usage(item)["cost"]})
+        data.append({**db.row_dict(s), "monthly_cost": item["price_monthly"], "cost_so_far": costs.server_usage(item)["cost"],
+                     "expires": expiry_label(ctx, s)})
     lines = [f"{'IMAGE':<10} {'PROJECT':<16} {'CREATED':<16} {'SIZE':>7} {'FROM':<12} {'€/MONTH':>8} {'SO FAR':>8}"]
     for d in data:
         size = f"{d['size_gb']:.1f}G" if d["size_gb"] is not None else "?"
         lines.append(
             f"{d['image_id']:<10} {d['project']:<16} {d['created_at'][:16].replace('T', ' '):<16} "
             f"{size:>7} {(d['server_type'] or '?'):<12} {costs.money(d['monthly_cost']):>8} {costs.money(d['cost_so_far']):>8}"
+            + (f"  {d['expires']}" if d["expires"] else "")
         )
     for o in ctx.snapshot_orphans:
         lines.append(f"unregistered devbox snapshot {o['id']} ({o['description']})")
@@ -2053,8 +2113,13 @@ def cmd_doctor(ctx: Context) -> int:
 
 def cmd_cleanup(ctx: Context) -> int:
     notes: list[str] = []
+    controller = ctx.args.controller
     with ctx.lock():
-        plan = admin.cleanup_plan(ctx, notes)
+        if controller:
+            plan = admin.foreign_cleanup_plan(ctx, controller, notes)
+        else:
+            plan = admin.cleanup_plan(ctx, notes)
+            notes += admin.foreign_summary(admin.foreign_leftovers(ctx))
         note_lines = [f"note: {n}" for n in notes]
         if not plan:
             emit(ctx.args, {"items": [], "deleted": False, "notes": notes}, "\n".join(["nothing to clean up", *note_lines]))
@@ -2063,10 +2128,10 @@ def cmd_cleanup(ctx: Context) -> int:
             lines = ["would delete:"]
             lines += [f"  {i['kind']} {i['name']} ({i['id']}): {i['reason']}" for i in plan]
             lines += note_lines
-            lines.append("run `devbox cleanup --yes` to delete these")
+            lines.append(f"run `devbox cleanup{f' --controller {controller}' if controller else ''} --yes` to delete these")
             emit(ctx.args, {"items": plan, "deleted": False, "notes": notes}, "\n".join(lines))
             return 0
-        results = admin.run_cleanup(ctx, plan)
+        results = admin.run_cleanup(ctx, plan, ctx.provider.as_controller(controller) if controller else None)
     lines = list(note_lines)
     for r in results:
         state = "deleted" if r["deleted"] else f"FAILED: {r['error']}"
@@ -3249,6 +3314,7 @@ CONFIG_HELP = [
     ("server_type, location", "defaults for new servers (otherwise the project's last choice)"),
     ("max_servers", "servers running at once before `up` refuses another (default 1, 0 = no limit)"),
     ("idle_timeout, idle_action", "when idle servers are paused or deleted (default 8h, pause)"),
+    ("snapshot_max_age", "delete snapshots older than this, e.g. 30d (default off)"),
     ("monthly_budget, budget_action", "monthly spending limit in EUR, warn or block"),
     ("preview_domain", "stable preview URLs on your own domain"),
 ]
@@ -3591,6 +3657,8 @@ def build_parser(json_errors: bool = False) -> argparse.ArgumentParser:
 
     p = add("cleanup", cmd_cleanup, "list unused devbox resources and stale local files; delete them with --yes")
     p.add_argument("--yes", action="store_true", help="really delete the listed resources")
+    p.add_argument("--controller", metavar="ID",
+                   help="instead, clean up after another devbox install that is no longer used (including its snapshots)")
 
     parser.description = f"{DESCRIPTION}\n\n{command_list(helps)}"
     parser.epilog = config_epilog()

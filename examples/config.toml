@@ -20,6 +20,9 @@ ssh_allow = ["auto"]
 
 # Snapshots kept per project (older ones are deleted after a new one exists).
 keep_snapshots = 1
+# `devbox idle-check` deletes snapshots older than this (at least 1d), also a project's only one.
+# Default "off". Snapshots with registered databases that have no dump are kept.
+# snapshot_max_age = "30d"
 # Fallback snapshot price if Hetzner's pricing API can't be read (EUR per GB per month).
 # snapshot_price_per_gb_month = 0.012
 

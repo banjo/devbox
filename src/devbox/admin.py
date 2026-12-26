@@ -63,6 +63,7 @@ def doctor(ctx, resolve_ssh_allow) -> list[dict]:
     try:
         notes: list[str] = []
         plan = cleanup_plan(ctx, notes)
+        foreign = foreign_summary(foreign_leftovers(ctx))
     except DevboxError as e:
         add(check("leftovers", WARN, f"could not check: {e}"))
     else:
@@ -75,6 +76,8 @@ def doctor(ctx, resolve_ssh_allow) -> list[dict]:
         checks += host_leftover_checks(ctx, [c for c in plan if c["kind"] in HOST_KINDS])
         for note in notes:
             add(check("leftovers", WARN, note))
+        for line in foreign:  # not a problem by itself: it may be another machine's paused work
+            add(check("other controllers", OK, line))
 
     checks.append(schedule_check(ctx))
     budget = cfg.monthly_budget
@@ -260,6 +263,57 @@ def cleanup_plan(ctx, notes: list[str] | None = None) -> list[dict]:
     return plan + local_leftovers(ctx, notes)
 
 
+def foreign_leftovers(ctx) -> dict[str, list[dict]]:
+    """Resources of other controllers that have no servers, per controller id.
+
+    They can belong to an install on another machine whose projects are paused, so they are only reported
+    unless the user names the controller (`cleanup --controller`).
+    """
+    if ctx.hosts_only():
+        return {}
+    found: dict[str, list[dict]] = {}
+    for r in ctx.provider.foreign_resources():
+        found.setdefault(r["controller"], []).append(r)
+    return {c: items for c, items in sorted(found.items()) if not any(i["kind"] == "server" for i in items)}
+
+
+def foreign_summary(found: dict[str, list[dict]]) -> list[str]:
+    lines = []
+    for controller, items in found.items():
+        kinds = [i["kind"] for i in items]
+        what = ", ".join(f"{kinds.count(k)} {k}{'s' if kinds.count(k) != 1 else ''}" for k in dict.fromkeys(kinds))
+        lines.append(f"controller {controller} has no servers but still has {what}; if that devbox install is no "
+                     f"longer used, see `devbox cleanup --controller {controller}`")
+    return lines
+
+
+def foreign_cleanup_plan(ctx, controller: str, notes: list[str]) -> list[dict]:
+    """What `cleanup --controller ID` deletes: everything of another controller that has no servers."""
+    if controller == ctx.cfg.get_controller_id():
+        raise DevboxError(f"'{controller}' is this devbox install; run `devbox cleanup` without --controller")
+    items = [r for r in ctx.provider.foreign_resources() if r["controller"] == controller]
+    servers = [r["name"] for r in items if r["kind"] == "server"]
+    if servers:
+        raise DevboxError(f"controller '{controller}' still has server(s): {', '.join(servers)}; "
+                          f"remove them from that devbox install first")
+    pub = ctx.cfg.ssh_key.with_name(ctx.cfg.ssh_key.name + ".pub")
+    local_key = pub.read_text().strip() if pub.exists() else None
+    plan = []
+    for r in items:
+        if r["in_use"]:
+            notes.append(f"{r['kind']} {r['name']} ({r['id']}) is still attached to something; left alone")
+            continue
+        if r["kind"] == "ssh-key" and local_key and same_public_key(r["public_key"], local_key):
+            notes.append(f"SSH key {r['name']} ({r['id']}) is the key this install uses; left alone")
+            continue
+        reason = f"belongs to controller {controller}, which has no servers"
+        if r["kind"] == "snapshot":
+            size = f", {r['size_gb']:.1f} GB" if r["size_gb"] is not None else ""
+            reason += f" (project {r['project'] or '?'}, from {(r['created'] or '?')[:10]}{size})"
+        plan.append({"kind": r["kind"], "id": r["id"], "name": r["name"], "controller": controller, "reason": reason})
+    return plan
+
+
 def local_leftovers(ctx, notes: list[str]) -> list[dict]:
     plan: list[dict] = []
     active = {f"{s['project']}-{s['provider_id']}" for s in db.active_servers(ctx.conn)}
@@ -308,16 +362,17 @@ def cloudflare_leftovers(ctx, projects: set[str], notes: list[str]) -> list[dict
         return []
 
 
-def run_cleanup(ctx, plan: list[dict]) -> list[dict]:
+def run_cleanup(ctx, plan: list[dict], provider=None) -> list[dict]:
+    provider = provider or ctx.provider
     results = []
     for item in plan:
         try:
             if item["kind"] == "server":
-                ctx.provider.delete_server(item["id"])
+                provider.delete_server(item["id"])
             elif item["kind"] == "snapshot":
-                ctx.provider.delete_image(item["id"])
+                provider.delete_image(item["id"])
             elif item["kind"] in ("firewall", "ssh-key"):
-                ctx.provider.delete_resource(item["kind"], item["id"])
+                provider.delete_resource(item["kind"], item["id"])
             elif item["kind"] in HOST_KINDS:
                 inc = ctx.incus(ctx.ssh.ensure_host(item["host"]))
                 if item["kind"] == "base image":

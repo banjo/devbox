@@ -594,9 +594,10 @@ def previews_before(conn: sqlite3.Connection, project: str) -> list[dict]:
 
 
 def last_use(conn: sqlite3.Connection, server) -> datetime:
-    """Last activity that may have changed data on the server (a database dump doesn't)."""
+    """Last activity that may have changed data on the server (a dump or pausing it doesn't)."""
     row = conn.execute(
-        "SELECT MAX(at) AS at FROM events WHERE server_id = ? AND kind != 'db_dump'", (server["id"],)
+        "SELECT MAX(at) AS at FROM events WHERE server_id = ? "
+        "AND kind NOT IN ('db_dump', 'pause', 'idle_pause', 'hour_end_pause')", (server["id"],)
     ).fetchone()
     return max(_parse(s) for s in (server["created_at"], row["at"]) if s)
 

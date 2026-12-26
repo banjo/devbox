@@ -17,6 +17,12 @@
   this.
 - `keep_snapshots` (default 1) snapshots are kept per project. Older ones are deleted after a new
   snapshot is available, never before.
+- `snapshot_max_age = "30d"` (default `"off"`, at least `1d`) makes `idle-check` delete snapshots older
+  than that, also when it is the project's only one: the next `up` then starts a clean server, and what
+  existed only in the snapshot is gone. Kept regardless: snapshots of a project that has a server, and
+  snapshots with a registered database that has no dump since the server was last used. It needs
+  `idle-check` to be scheduled (`devbox autostop enable`) and takes effect at its next run, so check
+  first with `devbox idle-check --dry-run`. `status` and `snapshot list` show when a snapshot goes.
 - Snapshots cost money while they exist (per GB per month; the price comes from Hetzner's pricing
   API). `status`, `snapshot list` and `costs` show it. `down` without `--snapshot` keeps existing
   snapshots; delete them with `snapshot delete`. A project with snapshots can't be removed until

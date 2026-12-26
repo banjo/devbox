@@ -17,6 +17,11 @@
   considered (including snapshots made by older versions). The SSH key devbox uses is never listed;
   if it can't tell which key is in use (for example the local key is also registered by someone
   else), it skips SSH keys and says why. Nothing is deleted without `--yes`.
+- Other devbox installs (controllers) in the same Hetzner project that have no servers but still have
+  snapshots, firewalls or SSH keys are mentioned by `cleanup` and `doctor`, never deleted by default: they
+  can be another machine's paused work. If such an install is no longer used, `devbox cleanup --controller ID`
+  lists what it left behind and `--yes` deletes it, **including its snapshots**. It refuses while that
+  controller has a server, and leaves attached firewalls and the SSH key this install uses alone.
 - `doctor` also reports unused devbox containers and images on registered hosts (`host leftovers`), and
   works with only own hosts registered and no Hetzner token.
 - `devbox history` lists every server (newest first) with type, location, run time, cost, activity
