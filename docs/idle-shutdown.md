@@ -3,6 +3,7 @@
 - `devbox idle-check` pauses (`idle_action = "pause"`, default) or deletes (`"down"`) servers whose
   last activity is older than the idle timeout (`idle_timeout = "8h"` by default, or per project
   with `project set --idle-timeout`).
+- With `snapshot_max_age` set, `idle-check` also deletes snapshots older than that (see [snapshots](snapshots.md)).
 - Activity is recorded by the commands a person or agent runs against a server: `up`, `sync` (and
   every `sync --watch` round), `exec`, `ps`, `logs`, `stop`, `ssh`, `expose`, `pull`, `forward`,
   `secrets set/push`, `db dump/restore` and `touch`. Read-only overviews (`status`, `history`,

@@ -63,6 +63,8 @@ class Config:
     controller_id: str | None = None
     # Snapshots kept per project; older ones are deleted after a new one is taken.
     keep_snapshots: int = 1
+    # `devbox idle-check` deletes snapshots older than this, also a project's only one. "off" keeps them.
+    snapshot_max_age: str = "off"
     # Used when Hetzner's pricing API cannot be read.
     snapshot_price_per_gb_month: float | None = None
     ipv4_price_monthly: float | None = None
@@ -139,6 +141,7 @@ _PATH_KEYS = {"hcloud_token_file", "ssh_key", "cloudflare_token_file"}
 _STR_KEYS = {
     "server_type", "location", "image", "controller_id", "idle_timeout", "idle_action", "budget_action",
     "startup_timeout", "min_idle", "billing_margin", "preview_domain", "incus_image", "incus_memory",
+    "snapshot_max_age",
 }
 _FLOAT_KEYS = {"snapshot_price_per_gb_month", "ipv4_price_monthly", "monthly_budget"}
 CONTROLLER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
@@ -212,6 +215,12 @@ def load(path: Path | None = None) -> Config:
             raise DevboxError("startup_timeout can't be off")
     except DevboxError as e:
         raise DevboxError(f"{path}: startup_timeout: {e}")
+    try:
+        max_age = parse_duration(cfg.snapshot_max_age)
+        if max_age is not None and max_age < timedelta(days=1):
+            raise DevboxError("must be at least 1d, or off")
+    except DevboxError as e:
+        raise DevboxError(f"{path}: snapshot_max_age: {e}")
     if cfg.idle_action not in ("pause", "down"):
         raise DevboxError(f"{path}: idle_action must be 'pause' or 'down'")
     if cfg.budget_action not in ("warn", "block"):

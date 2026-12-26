@@ -120,5 +120,11 @@ class SshProvider:
     def leftovers(self, local_public_key, notes) -> list[dict]:
         return []
 
+    def foreign_resources(self) -> list[dict]:
+        return []
+
+    def as_controller(self, controller_id: str) -> "SshProvider":
+        raise DevboxError(f"{self.display_name} have no other controllers' resources to clean up")
+
     def delete_resource(self, kind: str, resource_id) -> None:
         raise DevboxError(f"{self.display_name} have no resources devbox deletes")

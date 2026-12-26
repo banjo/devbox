@@ -72,6 +72,7 @@ devbox snapshot delete IMAGE_ID           delete a snapshot
 devbox doctor                             check config, tools, token, SSH key, firewall, leftovers, scheduling
 devbox cleanup [--yes]                    list (or delete) unused devbox resources, stale local files, and unused
                                           devbox containers and old base images on your hosts
+devbox cleanup --controller ID [--yes]    the same for another devbox install that is no longer used, incl. its snapshots
 devbox history [NAME] [--limit N]         past servers and snapshots with dates, cost and activity
 devbox costs [--month M | --days N | --since D] [--until D] [--project P] [--by project|month|day|type|server]
                                           estimated server + snapshot cost for a period

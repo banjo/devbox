@@ -196,7 +196,8 @@ Hetzner bills every started hour from when a server is created. A new server per
 - If `exec` fails with an SSH error, run `devbox status`; the server may have been deleted.
 - `up`/`doctor` failing with "Hetzner SSH key 'devbox-<controller>' does not match the local devbox key" means the local key was regenerated. When no servers exist, delete the stale Hetzner key (`HCLOUD_TOKEN=$(cat ~/.config/devbox/hcloud.token) hcloud ssh-key list`, then `hcloud ssh-key delete <id>` for the one named `devbox-<controller>`) and run `up` again; it uploads the current key.
 - When `up` or another command fails in a way you don't understand (token, SSH key, firewall), run `devbox doctor` and follow its fixes.
-- `devbox cleanup` only lists unused resources. Show the list to the user and only run `devbox cleanup --yes` after they agree.
+- `devbox cleanup` only lists unused resources. Show the list to the user and only run `devbox cleanup --yes` after they agree. `--controller ID` does the same for another devbox install, including its snapshots; never pass `--yes` there unless the user confirms that install is no longer used.
+- With `snapshot_max_age` in the config, old snapshots are deleted automatically, also a project's only one. `devbox status` shows the date; tell the user when it is close.
 - Without `--timeout`, a foreground command keeps running on the server if the connection drops. `--timeout` does not stop containers started with `-d`; stop those with `docker compose down`.
 - Sync follows the project's Git ignore rules. Ignored files (such as `.env`) never reach the server, and files you delete locally are deleted on the server at the next sync.
 - ARM servers (`cax*`) are often cheaper, but some Docker images and native dependencies only exist for x86.

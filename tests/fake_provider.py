@@ -13,6 +13,22 @@ def offer(type, location, available=True, price=5.0, cores=2, memory=4.0):
     }
 
 
+class ForeignCleaner:
+    """The fake acting for another controller: deletes only what that controller owns."""
+
+    def __init__(self, cloud, controller_id):
+        self.cloud, self.controller_id = cloud, controller_id
+
+    def delete_resource(self, kind, resource_id):
+        found = [r for r in self.cloud.foreign_leftovers
+                 if (r["kind"], r["id"], r["controller"]) == (kind, resource_id, self.controller_id)]
+        assert found, f"{kind} {resource_id} is not owned by {self.controller_id}"
+        self.cloud.foreign_leftovers.remove(found[0])
+
+    def delete_image(self, image_id):
+        self.delete_resource("snapshot", image_id)
+
+
 class FakeProvider:
     """In-memory provider implementing `devbox.providers.Provider`.
 
@@ -35,6 +51,7 @@ class FakeProvider:
         self.controller_id = controller_id
         self.servers: dict[int, dict] = {}
         self.foreign: list[dict] = []
+        self.foreign_leftovers: list[dict] = []
         self.images: dict[int, dict] = {}
         self.calls: list[tuple] = []
         self.next_id = 100
@@ -80,6 +97,15 @@ class FakeProvider:
     check_access = HetznerProvider.check_access
     leftovers = HetznerProvider.leftovers
     delete_resource = HetznerProvider.delete_resource
+
+    def foreign_resources(self):
+        servers = [{"kind": "server", "id": s["id"], "name": s["name"], "controller": s["controller"], "in_use": True}
+                   for s in self.foreign]
+        return servers + [dict(r) for r in self.foreign_leftovers]
+
+    def as_controller(self, controller_id):
+        self.calls.append(("as_controller", controller_id))
+        return ForeignCleaner(self, controller_id)
 
     def create_server(self, name, project, server_type, image, location, user_data, ssh_key_id, firewall_id):
         self.calls.append(("create", server_type, location, image))

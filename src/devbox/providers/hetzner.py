@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import re
@@ -499,6 +500,31 @@ class HetznerProvider:
             plan.append({"kind": "ssh-key", "id": key["id"], "name": key["name"],
                          "reason": "devbox SSH key that is not the local key"})
         return plan
+
+    def foreign_resources(self) -> list[dict]:
+        """Servers, snapshots, firewalls and SSH keys labeled as another devbox install's (read only)."""
+        result = [{"kind": "server", "id": s["id"], "name": s["name"], "controller": s["controller"], "in_use": True}
+                  for s in self.list_all_servers() if s["controller"] not in (None, self.controller_id)]
+        images = self.run("image", "list", "-t", "snapshot", "-l", MANAGED_LABEL, "-o", "json") or []
+        for kind, items in (("snapshot", images), ("firewall", self.list_firewalls()), ("ssh-key", self.list_ssh_keys())):
+            for item in items:
+                labels = item.get("labels") or {}
+                owner = labels.get(CONTROLLER_LABEL)
+                if labels.get("managed-by") != "devbox" or owner in (None, self.controller_id):
+                    continue
+                entry = {"kind": kind, "id": item["id"], "name": item.get("name") or item.get("description"),
+                         "controller": owner, "in_use": bool(item.get("applied_to"))}
+                if kind == "snapshot":
+                    entry.update(project=labels.get("project"), created=item.get("created"), size_gb=item.get("image_size"))
+                if kind == "ssh-key":
+                    entry["public_key"] = item.get("public_key", "")
+                result.append(entry)
+        return result
+
+    def as_controller(self, controller_id: str) -> "HetznerProvider":
+        other = copy.copy(self)
+        other.controller_id = controller_id
+        return other
 
     def delete_resource(self, kind: str, resource_id) -> None:
         if kind == "firewall":
